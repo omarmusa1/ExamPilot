@@ -7,7 +7,7 @@ Diagrams use Mermaid (rendered automatically by GitHub).
 ```mermaid
 flowchart LR
     S([Student])
-    AI([Claude API])
+    AI([Groq API])
     subgraph ExamAI
         UC1(Register / Log in)
         UC2(Upload course or paste text)
@@ -83,7 +83,7 @@ sequenceDiagram
     actor Student
     participant Web as Flask app
     participant Gen as ai.py
-    participant LLM as Claude API
+    participant LLM as Groq API
     participant DB as SQLite
     Student->>Web: POST /quizzes/new (file or text, options)
     Web->>Web: extract text (txt / md / pdf)
@@ -126,6 +126,6 @@ flowchart TB
     Browser[Browser: HTML + CSS] --> Flask[Flask app.py]
     Flask --> AI[ai.py]
     Flask --> DB[(SQLite db.py)]
-    AI -->|optional| Claude[Anthropic API]
+    AI -->|optional| Groq[Groq API]
     AI --> Demo[Demo generator]
 ```

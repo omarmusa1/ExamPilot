@@ -39,7 +39,7 @@ A web application where the **student uploads a course file** (PDF, TXT, MD) or 
 7. As a student, I can retry only the questions I got wrong, or retake the full exam.
 8. As a student, I can see my attempts, average and best score, and which questions are hardest for me.
 
-The full list with priorities is in [`requirements-and-backlog.md`](requirements-and-backlog.md).
+The full list with priorities is in [`requirements-and-backlog.md`](docs/requirements-and-backlog.md).
 
 ## 5. Out of scope for the MVP
 
@@ -51,19 +51,28 @@ The full list with priorities is in [`requirements-and-backlog.md`](requirements
 
 ## 6. How AI is used
 
-**Inside the product:** a large language model (Claude) reads the course text and returns questions as structured JSON (question, four options, correct answer, explanation). The application validates this output before saving it. Grading is done by plain code, not by the AI, so it is instant, deterministic and free.
+**Inside the product:** Groq reads the course text and returns questions as structured JSON (question, four options, correct answer, explanation). The application validates this output before saving it. Grading is done by plain code, not by the AI, so it is instant, deterministic and free.
 
-**During development:** an AI assistant (Claude) helped with design, code, tests and documentation. Every use is recorded in [`ai-usage-log.md`](ai-usage-log.md).
+**During development:** AI assistants helped with design, code, tests and documentation. Every use is recorded in [`ai-usage-log.md`](docs/ai-usage-log.md).
 
 ## 7. Technical approach
 
 - Python and Flask for the backend
 - SQLite for storage
 - Server-rendered HTML and CSS for the interface
-- Anthropic Claude API for question generation, with a rule-based demo mode so the app runs without an API key
+- Groq API for question generation and use-case grading, with a rule-based demo mode so the app runs without an API key
 - pytest for automated tests
+- GitHub Actions for linting, tests and coverage checks
 
-Architecture and data model diagrams are in [`uml.md`](uml.md).
+Architecture and data model diagrams are in [`uml.md`](docs/uml.md).
+
+## 7.1 Methodology
+
+ExamPilot uses **Scrum with two-week sprints**. This is appropriate because the team is small,
+the deadline is fixed, and the product has several independently testable increments:
+authentication, quiz generation, attempts, retries and progress analytics. A sprint backlog,
+demo and review are used at the end of each sprint. The team may move stories between sprints,
+but every completed story must satisfy its acceptance criteria and pass CI.
 
 ## 8. Risks and mitigation
 
