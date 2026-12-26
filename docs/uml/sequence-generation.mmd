@@ -1,0 +1,19 @@
+sequenceDiagram
+    actor Student
+    participant Web as Flask app
+    participant AI as ai.py
+    participant Groq as Groq API
+    participant DB as SQLite
+    Student->>Web: POST /quizzes/new
+    Web->>Web: extract text
+    Web->>AI: generate_questions
+    alt key configured
+        AI->>Groq: JSON-only prompt
+        Groq-->>AI: questions JSON
+        AI->>AI: validate and clean
+    else no key or provider error
+        AI->>AI: demo generator
+    end
+    AI-->>Web: questions and engine
+    Web->>DB: insert quiz and questions
+    Web-->>Student: redirect to quiz detail

@@ -1,0 +1,48 @@
+classDiagram
+    class User {
+        +int id
+        +string name
+        +string email
+        +string password_hash
+        +string ai_provider
+        +string api_key
+    }
+    class Quiz {
+        +int id
+        +string title
+        +string source_text
+        +string generated_by
+    }
+    class Question {
+        +int id
+        +int position
+        +string qtype
+        +string text
+        +string option_a
+        +string option_b
+        +string option_c
+        +string option_d
+        +string correct
+        +string model_answer
+        +string explanation
+    }
+    class Attempt {
+        +int id
+        +float score
+        +int total
+        +string mode
+    }
+    class Answer {
+        +int id
+        +string chosen
+        +string answer_text
+        +bool is_correct
+        +float points
+        +string feedback
+    }
+    User "1" --> "*" Quiz : owns
+    Quiz "1" *-- "*" Question
+    User "1" --> "*" Attempt : makes
+    Quiz "1" --> "*" Attempt
+    Attempt "1" *-- "*" Answer
+    Question "1" --> "*" Answer

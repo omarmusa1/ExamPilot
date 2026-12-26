@@ -43,7 +43,11 @@ python.exe -m pip install --upgrade pip
 # 3. Install dependencies
 pip install -r requirements.txt
 
-# 4. Run
+# 4. Configure (optional)
+copy .env.example .env
+# Set a random SECRET_KEY. Set GROQ_API_KEY only if you want provider-generated questions.
+
+# 5. Run
 python app.py
 ```
 
@@ -63,8 +67,11 @@ fill-in-the-blank questions with a rule-based engine so the whole flow can be te
 ## Run the tests
 
 ```bash
-pytest -q
+python -m ruff check .
+python -m pytest --cov --cov-report=term-missing --cov-fail-under=60
 ```
+
+GitHub Actions runs the same checks on Python 3.10 and 3.12.
 
 ## Project structure
 
@@ -96,4 +103,19 @@ docs/           Requirements, UML diagrams, AI usage log
 
 ## Documentation
 
-See the [`docs/`](docs/) folder: requirements and backlog, UML diagrams and the AI usage log.
+See the [`docs/`](docs/) folder:
+
+- [Project proposal](proposal.md)
+- [Requirements and backlog](docs/requirements-and-backlog.md)
+- [Architecture and design rationale](docs/architecture.md)
+- [UML diagrams and source](docs/uml.md)
+- [API and route reference](docs/api.md)
+- [Developer guide](docs/developer-guide.md)
+- [User guide](docs/user-guide.md)
+- [Deployment guide](docs/deployment.md)
+- [Refactor and optimization report](docs/refactor-and-optimization.md)
+- [Ethics and AI usage reflection](docs/ethics-and-ai-reflection.md)
+- [AI usage log](docs/ai-usage-log.md)
+- [Presentation outline](docs/presentation.md), [PowerPoint slides](ExamPilot-final-presentation.pptx),
+  and [demo script](docs/demo-script.md)
+- [Academic honesty statement](docs/academic-honesty-statement.md)

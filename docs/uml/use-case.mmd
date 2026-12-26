@@ -1,0 +1,22 @@
+flowchart LR
+    Student([Student])
+    Groq([Groq API])
+    subgraph ExamPilot
+        Register(Register / log in)
+        Upload(Upload course or paste text)
+        Generate(Generate quiz)
+        Edit(Edit or delete questions)
+        Take(Take exam)
+        Result(View result and explanations)
+        Retry(Retry missed questions)
+        Dashboard(View dashboard)
+    end
+    Student --- Register
+    Student --- Upload
+    Student --- Edit
+    Student --- Take
+    Student --- Result
+    Student --- Retry
+    Student --- Dashboard
+    Upload --> Generate
+    Generate --- Groq

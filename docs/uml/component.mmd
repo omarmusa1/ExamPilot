@@ -1,0 +1,17 @@
+flowchart TB
+    Browser[Browser]
+    Flask[Flask app.py]
+    Templates[templates and static]
+    AI[ai.py]
+    DB[db.py]
+    SQLite[(SQLite)]
+    Groq[Groq API]
+    Demo[Offline demo engine]
+
+    Browser -->|HTTP forms| Flask
+    Flask --> Templates
+    Flask --> AI
+    Flask --> DB
+    DB --> SQLite
+    AI -->|optional HTTPS| Groq
+    AI --> Demo

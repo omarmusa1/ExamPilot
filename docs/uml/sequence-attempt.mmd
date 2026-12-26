@@ -1,0 +1,19 @@
+sequenceDiagram
+    actor Student
+    participant Web as Flask app
+    participant AI as ai.py
+    participant DB as SQLite
+    Student->>Web: GET /quizzes/ID/take
+    Web->>DB: load quiz questions
+    Web-->>Student: exam form
+    Student->>Web: POST answers
+    Web->>Web: grade MCQ answers
+    opt use-case answers
+        Web->>AI: grade_use_cases
+        AI-->>Web: scores and feedback
+    end
+    Web->>DB: insert attempt and answers
+    Web-->>Student: redirect to result
+    Student->>Web: GET /quizzes/ID/take?mode=missed
+    Web->>DB: load latest wrong answers
+    Web-->>Student: missed-question form
