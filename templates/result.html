@@ -3,7 +3,7 @@
 {% block content %}
 <h1>{{ quiz['title'] }}</h1>
 <div class="card" style="text-align:center">
-  <div class="score-ring">{{ attempt['score'] }} / {{ attempt['total'] }}</div>
+  <div class="score-ring">{{ attempt['score']|pts }} / {{ attempt['total'] }}</div>
   <p class="muted">{{ pct }}% correct · {{ 'Full exam' if attempt['mode'] == 'full' else 'Missed questions only' }}</p>
   <div class="bar" style="max-width:300px;margin:0 auto"><i style="width:{{ pct }}%"></i></div>
   {% if delta is not none %}

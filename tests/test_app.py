@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import gc
 
 import pytest
 
@@ -22,7 +23,7 @@ def client(monkeypatch):
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     monkeypatch.setenv("EXAMAI_DB", path)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     import importlib
 
     import db
@@ -30,7 +31,9 @@ def client(monkeypatch):
     import app as app_module
     importlib.reload(app_module)
     app_module.app.config["TESTING"] = True
-    yield app_module.app.test_client()
+    client = app_module.app.test_client()
+    yield client
+    gc.collect()
     os.remove(path)
 
 
@@ -54,7 +57,7 @@ def answer_form(questions, right):
     """right = set of question positions (0-based) to answer correctly; others get a wrong option."""
     form = {"qid": [str(q["id"]) for q in questions]}
     for i, q in enumerate(questions):
-        wrong = next(l for l in "ABCD" if l != q["correct"])
+        wrong = next(letter for letter in "ABCD" if letter != q["correct"])
         form[f"q{q['id']}"] = q["correct"] if i in right else wrong
     return form
 
@@ -72,15 +75,47 @@ def test_parse_ai_json_valid_and_invalid():
         ai.parse_ai_json("not json at all")
 
 
+def test_parse_ai_json_supported_types():
+    import ai
+
+    raw = (
+        '{"questions":[{"qtype":"true_false","text":"The sky is blue.","correct":"FALSE"},'
+        '{"qtype":"use_case","text":"Apply the concept.","scenario":"A project.",'
+        '"model_answer":"Explain the concept.","explanation":"Because."}]}'
+    )
+    questions = ai.parse_ai_json(raw, default_qtype="mixed")
+    assert questions[0]["correct"] == "B"
+    assert questions[1]["qtype"] == "use_case"
+    assert questions[1]["model_answer"] == "Explain the concept."
+
+
 def test_demo_generator_makes_valid_questions():
     import ai
 
-    questions, engine = ai.generate_questions(LESSON, 4)
+    questions, engine, note = ai.generate_questions(LESSON, 4)
     assert engine == "demo"
+    assert note is None
     assert 1 <= len(questions) <= 4
     for q in questions:
         assert len(q["options"]) == 4 and len(set(q["options"])) == 4
         assert q["correct"] in "ABCD"
+
+
+def test_mixed_demo_generator_and_demo_grading():
+    import ai
+
+    questions, engine, note = ai.generate_questions(
+        LESSON, 6, qtype="mixed"
+    )
+    assert engine == "demo"
+    assert note is None
+    assert {q["qtype"] for q in questions} >= {"mcq", "true_false", "use_case"}
+    result, engine, note = ai.grade_use_cases(
+        [{"id": 1, "answer": "photosynthesis chlorophyll", "model_answer": "photosynthesis chlorophyll"}]
+    )
+    assert engine == "demo"
+    assert note is None
+    assert result[1]["score"] > 0
 
 
 def test_short_text_rejected():
@@ -90,11 +125,26 @@ def test_short_text_rejected():
         ai.generate_questions("too short")
 
 
+def test_provider_failure_falls_back_to_demo(monkeypatch):
+    import ai
+
+    def fail(_provider, _api_key, _prompt):
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(ai, "_call_provider", fail)
+    questions, engine, note = ai.generate_questions(
+        LESSON, 3, user={"api_key": "test-key"}
+    )
+    assert engine == "demo"
+    assert note and "provider unavailable" in note
+    assert questions
+
+
 # ------------------------------------------------------------------ app
 
 def test_register_login_logout(client):
     assert register(client).status_code == 302
-    client.get("/logout")
+    client.post("/logout")
     assert client.get("/dashboard").status_code == 302  # login required
     assert client.post("/login", data={"email": "s@x.com", "password": "wrong"}).status_code == 401
     assert client.post("/login", data={"email": "s@x.com", "password": "secret123"}).status_code == 302
@@ -105,6 +155,27 @@ def test_duplicate_email_rejected(client):
     register(client)
     client.get("/logout")
     assert register(client).status_code == 400
+
+
+def test_settings_and_api_key_test(client, monkeypatch):
+    import ai
+
+    register(client)
+    monkeypatch.setattr(
+        ai,
+        "test_api_key",
+        lambda _provider, key: (True, f"Key accepted: {key}") if key else (False, "Missing"),
+    )
+    resp = client.post(
+        "/settings",
+        data={"action": "test", "api_key": "test-key"},
+    )
+    assert resp.status_code == 200
+    assert b"Key accepted" in resp.data
+    assert client.post("/settings", data={"api_key": "test-key"}).status_code == 302
+    resp = client.post("/api/test-key", data={"api_key": "test-key"})
+    assert resp.status_code == 200
+    assert resp.get_json()["ok"] is True
 
 
 def test_upload_txt_file_generates_quiz(client):
