@@ -335,74 +335,91 @@ def _call_provider(provider, api_key, prompt_text):
 
 # --------------------------------------------------- JSON Parser & Demo
 
+def _normalise_qtype(item, default_qtype):
+    qtype = str(item.get("qtype") or default_qtype).strip().lower()
+    if qtype in ("mcq", "true_false", "use_case"):
+        return qtype
+    return "mcq" if default_qtype == "mixed" else default_qtype
+
+
+def _parse_use_case(item, text, explanation):
+    scenario = str(item.get("scenario", "")).strip()
+    model_answer = str(item.get("model_answer", "")).strip()
+    return {
+        "qtype": "use_case",
+        "scenario": scenario or "Consider the concepts presented in the course material.",
+        "text": text,
+        "options": ["", "", "", ""],
+        "correct": "A",
+        "model_answer": model_answer or explanation or "Refer to the lesson text.",
+        "explanation": explanation,
+    }
+
+
+def _parse_true_false(item, text, explanation):
+    correct = item.get("correct", 0)
+    if isinstance(correct, bool):
+        correct = 0 if correct else 1
+    elif isinstance(correct, str):
+        c_up = correct.strip().upper()
+        if c_up in ("A", "TRUE", "T", "0"):
+            correct = 0
+        elif c_up in ("B", "FALSE", "F", "1"):
+            correct = 1
+    if not isinstance(correct, int) or correct not in (0, 1):
+        correct = 0
+    return {
+        "qtype": "true_false",
+        "scenario": "",
+        "text": text,
+        "options": ["True", "False", "", ""],
+        "correct": LETTERS[correct],
+        "model_answer": "",
+        "explanation": explanation,
+    }
+
+
+def _parse_mcq(item, text, explanation):
+    options = [str(o).strip() for o in item.get("options", [])]
+    correct = item.get("correct")
+    if isinstance(correct, str) and correct.upper() in LETTERS:
+        correct = LETTERS.index(correct.upper())
+    if len(options) != 4 or not isinstance(correct, int) or not 0 <= correct <= 3:
+        return None
+    if len(set(options)) < 4:
+        return None
+    return {
+        "qtype": "mcq",
+        "scenario": "",
+        "text": text,
+        "options": options,
+        "correct": LETTERS[correct],
+        "model_answer": "",
+        "explanation": explanation,
+    }
+
+
 def parse_ai_json(raw, default_qtype="mcq"):
-    raw = raw.strip()
-    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
+    raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
     start, end = raw.find("{"), raw.rfind("}")
     if start == -1 or end == -1:
         raise ValueError("No JSON object in AI response")
     data = json.loads(raw[start : end + 1])
     result = []
     for item in data.get("questions", []):
-        qtype = str(item.get("qtype") or default_qtype).strip().lower()
-        if qtype not in ("mcq", "true_false", "use_case"):
-            qtype = "mcq" if default_qtype == "mixed" else default_qtype
         text = str(item.get("text", "")).strip()
-        explanation = str(item.get("explanation", "")).strip()
         if not text:
             continue
-
+        explanation = str(item.get("explanation", "")).strip()
+        qtype = _normalise_qtype(item, default_qtype)
         if qtype == "use_case":
-            scenario = str(item.get("scenario", "")).strip() or "Consider the concepts presented in the course material."
-            model_answer = str(item.get("model_answer", "")).strip() or explanation or "Refer to the lesson text."
-            result.append({
-                "qtype": "use_case",
-                "scenario": scenario,
-                "text": text,
-                "options": ["", "", "", ""],
-                "correct": "A",
-                "model_answer": model_answer,
-                "explanation": explanation,
-            })
+            parsed = _parse_use_case(item, text, explanation)
         elif qtype == "true_false":
-            correct = item.get("correct", 0)
-            if isinstance(correct, bool):
-                correct = 0 if correct else 1
-            elif isinstance(correct, str):
-                c_up = correct.strip().upper()
-                if c_up in ("A", "TRUE", "T", "0"):
-                    correct = 0
-                elif c_up in ("B", "FALSE", "F", "1"):
-                    correct = 1
-            if not isinstance(correct, int) or correct not in (0, 1):
-                correct = 0
-            result.append({
-                "qtype": "true_false",
-                "scenario": "",
-                "text": text,
-                "options": ["True", "False", "", ""],
-                "correct": LETTERS[correct],
-                "model_answer": "",
-                "explanation": explanation,
-            })
+            parsed = _parse_true_false(item, text, explanation)
         else:
-            options = [str(o).strip() for o in item.get("options", [])]
-            correct = item.get("correct")
-            if isinstance(correct, str) and correct.upper() in LETTERS:
-                correct = LETTERS.index(correct.upper())
-            if len(options) != 4 or not isinstance(correct, int) or not 0 <= correct <= 3:
-                continue
-            if len(set(options)) < 4:
-                continue
-            result.append({
-                "qtype": "mcq",
-                "scenario": "",
-                "text": text,
-                "options": options,
-                "correct": LETTERS[correct],
-                "model_answer": "",
-                "explanation": explanation,
-            })
+            parsed = _parse_mcq(item, text, explanation)
+        if parsed:
+            result.append(parsed)
 
     if not result:
         raise ValueError("AI response contained no valid questions")
@@ -416,6 +433,67 @@ def _sentences(text):
 
 def _words(sentence):
     return re.findall(r"[^\W\d_]{4,}", sentence, flags=re.UNICODE)
+
+
+def _make_use_case(sentence, answer):
+    return {
+        "qtype": "use_case",
+        "scenario": f"In a practical project, a team is applying the following principle from the course: \"{sentence[:120]}...\"",
+        "text": f"How does the concept of '{answer}' apply in this situation, and what should the team do?",
+        "options": ["", "", "", ""],
+        "correct": "A",
+        "model_answer": sentence,
+        "explanation": f'Based on the lesson: "{sentence}"',
+    }
+
+
+def _make_true_false(sentence, answer, pool, candidates, idx, rng):
+    is_true = idx % 2 == 0
+    if is_true:
+        statement, correct = sentence, "A"
+    else:
+        wrong_pool = pool or [w for w in candidates if w.lower() != answer.lower()]
+        if wrong_pool:
+            wrong_word = rng.choice(wrong_pool)
+            statement = re.sub(
+                re.escape(answer), wrong_word, sentence, count=1, flags=re.IGNORECASE
+            )
+        else:
+            statement = f"It is not true that {sentence}"
+        correct = "B"
+    return {
+        "qtype": "true_false",
+        "scenario": "",
+        "text": f"True or False: {statement}",
+        "options": ["True", "False", "", ""],
+        "correct": correct,
+        "model_answer": "",
+        "explanation": f'From the lesson: "{sentence}"',
+    }
+
+
+def _make_mcq(sentence, answer, pool, rng, positions):
+    distractors = rng.sample(pool, 3)
+    options = list(distractors)
+    options.insert(positions.pop(), answer)
+    blanked = re.sub(re.escape(answer), "_____", sentence, count=1, flags=re.IGNORECASE)
+    return {
+        "qtype": "mcq",
+        "scenario": "",
+        "text": f"Fill in the blank: {blanked}",
+        "options": options,
+        "correct": LETTERS[options.index(answer)],
+        "model_answer": "",
+        "explanation": f'From the lesson: "{sentence}"',
+    }
+
+
+def _build_demo_question(cur_type, sentence, answer, pool, candidates, idx, rng, positions):
+    if cur_type == "use_case":
+        return _make_use_case(sentence, answer)
+    if cur_type == "true_false":
+        return _make_true_false(sentence, answer, pool, candidates, idx, rng)
+    return _make_mcq(sentence, answer, pool, rng, positions)
 
 
 def _generate_demo(text, n, qtype="mcq"):
@@ -444,53 +522,10 @@ def _generate_demo(text, n, qtype="mcq"):
         if cur_type == "mcq" and len(pool) < 3:
             continue
 
-        if cur_type == "use_case":
-            questions.append({
-                "qtype": "use_case",
-                "scenario": f"In a practical project, a team is applying the following principle from the course: \"{sentence[:120]}...\"",
-                "text": f"How does the concept of '{answer}' apply in this situation, and what should the team do?",
-                "options": ["", "", "", ""],
-                "correct": "A",
-                "model_answer": sentence,
-                "explanation": f'Based on the lesson: "{sentence}"',
-            })
-        elif cur_type == "true_false":
-            is_true = (idx % 2 == 0)
-            if is_true:
-                stmt = sentence
-                corr = "A"
-            else:
-                wrong_pool = pool or [w for w in candidates if w.lower() != answer.lower()]
-                if wrong_pool:
-                    wrong_word = rng.choice(wrong_pool)
-                    stmt = re.sub(re.escape(answer), wrong_word, sentence, count=1, flags=re.IGNORECASE)
-                else:
-                    stmt = f"It is not true that {sentence}"
-                corr = "B"
-            questions.append({
-                "qtype": "true_false",
-                "scenario": "",
-                "text": f"True or False: {stmt}",
-                "options": ["True", "False", "", ""],
-                "correct": corr,
-                "model_answer": "",
-                "explanation": f'From the lesson: "{sentence}"',
-            })
-        else:
-            distractors = rng.sample(pool, 3)
-            if not positions:
-                positions = [0, 1, 2, 3]
-                rng.shuffle(positions)
-            options = list(distractors)
-            options.insert(positions.pop(), answer)
-            blanked = re.sub(re.escape(answer), "_____", sentence, count=1, flags=re.IGNORECASE)
-            questions.append({
-                "qtype": "mcq",
-                "scenario": "",
-                "text": f"Fill in the blank: {blanked}",
-                "options": options,
-                "correct": LETTERS[options.index(answer)],
-                "model_answer": "",
-                "explanation": f'From the lesson: "{sentence}"',
-            })
+        if not positions:
+            positions = [0, 1, 2, 3]
+            rng.shuffle(positions)
+        questions.append(
+            _build_demo_question(cur_type, sentence, answer, pool, candidates, idx, rng, positions)
+        )
     return questions

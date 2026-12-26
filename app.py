@@ -112,6 +112,50 @@ def missed_question_ids(conn, quiz_id, user_id):
     return [r["question_id"] for r in rows]
 
 
+def grade_submission(questions, form, user):
+    """Grade a submitted form and return database-ready answer rows."""
+    written, items = {}, []
+    for q in questions:
+        if q["qtype"] == "use_case":
+            answer = (form.get(f"t{q['id']}") or "").strip()[:4000]
+            written[q["id"]] = answer
+            if answer:
+                items.append({
+                    "id": q["id"],
+                    "scenario": q["scenario"],
+                    "question": q["text"],
+                    "model_answer": q["model_answer"],
+                    "answer": answer,
+                })
+
+    ai_results, _engine, grade_note = (
+        ai.grade_use_cases(items, user=user) if items else ({}, None, None)
+    )
+    graded, total_points = [], 0.0
+    for q in questions:
+        if q["qtype"] == "use_case":
+            answer = written.get(q["id"], "")
+            if answer:
+                result = ai_results.get(q["id"]) or {
+                    "score": 0.0,
+                    "feedback": "Could not be graded automatically.",
+                }
+                points, feedback = result["score"], result["feedback"]
+            else:
+                points, feedback = 0.0, "No answer given."
+            ok = 1 if points >= ai.PASS_MARK else 0
+            graded.append((q["id"], None, answer, ok, points, feedback))
+        else:
+            chosen = form.get(f"q{q['id']}")
+            if chosen not in ("A", "B", "C", "D"):
+                chosen = None
+            ok = 1 if chosen == q["correct"] else 0
+            points = float(ok)
+            graded.append((q["id"], chosen, "", ok, points, ""))
+        total_points += points
+    return graded, total_points, grade_note
+
+
 # ---------------------------------------------------------------- auth
 
 @app.route("/")
@@ -415,35 +459,9 @@ def take_quiz(quiz_id):
             questions = [q for q in all_questions if q["id"] in posted] or list(all_questions)
             mode = "full" if len(questions) == len(all_questions) else "missed"
 
-            written, items = {}, []
-            for q in questions:
-                if q["qtype"] == "use_case":
-                    answer = (request.form.get(f"t{q['id']}") or "").strip()[:4000]
-                    written[q["id"]] = answer
-                    if answer:
-                        items.append({"id": q["id"], "scenario": q["scenario"], "question": q["text"],
-                                      "model_answer": q["model_answer"], "answer": answer})
-            ai_results, _engine, grade_note = ai.grade_use_cases(items, user=g.user) if items else ({}, None, None)
-
-            graded, total_points = [], 0.0
-            for q in questions:
-                if q["qtype"] == "use_case":
-                    answer = written.get(q["id"], "")
-                    if answer:
-                        res = ai_results.get(q["id"]) or {"score": 0.0, "feedback": "Could not be graded automatically."}
-                        points, feedback = res["score"], res["feedback"]
-                    else:
-                        points, feedback = 0.0, "No answer given."
-                    ok = 1 if points >= ai.PASS_MARK else 0
-                    graded.append((q["id"], None, answer, ok, points, feedback))
-                else:
-                    chosen = request.form.get(f"q{q['id']}")
-                    if chosen not in ("A", "B", "C", "D"):
-                        chosen = None
-                    ok = 1 if chosen == q["correct"] else 0
-                    points = float(ok)
-                    graded.append((q["id"], chosen, "", ok, points, ""))
-                total_points += points
+            graded, total_points, grade_note = grade_submission(
+                questions, request.form, g.user
+            )
 
             score = round(total_points, 1)
             if float(score).is_integer():

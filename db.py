@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from contextlib import contextmanager
 
 DB_PATH = os.environ.get("EXAMAI_DB", os.path.join(os.path.dirname(__file__), "examai.db"))
 
@@ -62,11 +63,19 @@ CREATE TABLE IF NOT EXISTS answers (
 """
 
 
+@contextmanager
 def get_conn():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _ensure_column(conn, table, col_name, col_def):
