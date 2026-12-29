@@ -10,8 +10,8 @@
 
 | Member | Role |
 |--------|------|
-| Omar Musa | Backend Developer |
-| Hedi Ben Daoud | Frontend Designer |
+| Omar Musa | Frontend Designer |
+| Hedi Ben Daoud |Backend Developer|
 | Youssef Jemaa | Tester & Documentation |
 
 ## 1. Problem
