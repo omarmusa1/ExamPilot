@@ -22,6 +22,7 @@ question. Then you can **retry only the questions you missed**, retake the full 
 | Dashboard: quizzes, attempts, average score, best/last score | Done |
 | Per-question "how hard is it for me" statistics | Done |
 | Demo mode (works without an API key) | Done |
+| groq works with an API key | Done |
 
 ## Tech stack
 
