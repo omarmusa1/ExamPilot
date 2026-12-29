@@ -1,19 +1,18 @@
 # Project Proposal: ExamPilot
 
-**Course:**  CS 488 - AI-First Software Engineering
+**Course:** CS 488 - AI-First Software Engineering
 
-**Working title:**  AI Exam Generator for Students
+**Working title:** AI Exam Generator for Students
 
-**Tagline:**  Upload your course. Test yourself. Improve.
+**Tagline:** Upload your course. Test yourself. Improve.
 
 ## Team
 
 | Member | Role |
 |--------|------|
-| Omar Musa | _Backend Developer_ |
-| Nadhem Zribi | _Database Manager_ |
-| Hedi Ben Daoud | _Frontend Designer_ |
-| Youssef Jemaa | _Tester & Documentation_ |
+| Omar Musa | Backend Developer |
+| Hedi Ben Daoud | Frontend Designer |
+| Youssef Jemaa | Tester & Documentation |
 
 ## 1. Problem
 
@@ -51,7 +50,7 @@ The full list with priorities is in [`requirements-and-backlog.md`](docs/require
 
 ## 6. How AI is used
 
-**Inside the product:** Groq reads the course text and returns questions as structured JSON (question, four options, correct answer, explanation). The application validates this output before saving it. Grading is done by plain code, not by the AI, so it is instant, deterministic and free.
+**Inside the product:** Groq reads the course text and returns questions as structured JSON (question, four options, correct answer, explanation). The application validates the format of this output before saving it. Grading is done by plain code, not by the AI, so it is instant, deterministic and free. Because format validation cannot guarantee that a question is factually correct, students can review, edit or delete questions.
 
 **During development:** AI assistants helped with design, code, tests and documentation. Every use is recorded in [`ai-usage-log.md`](docs/ai-usage-log.md).
 
@@ -60,7 +59,7 @@ The full list with priorities is in [`requirements-and-backlog.md`](docs/require
 - Python and Flask for the backend
 - SQLite for storage
 - Server-rendered HTML and CSS for the interface
-- Groq API for question generation and use-case grading, with a rule-based demo mode so the app runs without an API key
+- Groq API for question generation, with a rule-based demo mode so the app runs without an API key
 - pytest for automated tests
 - GitHub Actions for linting, tests and coverage checks
 
@@ -68,11 +67,7 @@ Architecture and data model diagrams are in [`uml.md`](docs/uml.md).
 
 ## 7.1 Methodology
 
-ExamPilot uses **Scrum with two-week sprints**. This is appropriate because the team is small,
-the deadline is fixed, and the product has several independently testable increments:
-authentication, quiz generation, attempts, retries and progress analytics. A sprint backlog,
-demo and review are used at the end of each sprint. The team may move stories between sprints,
-but every completed story must satisfy its acceptance criteria and pass CI.
+ExamPilot uses **Scrum with two-week sprints**. This is appropriate because the team is small, the deadline is fixed, and the product has several independently testable increments: authentication, quiz generation, attempts, retries and progress analytics. A sprint backlog, demo and review are used at the end of each sprint. The team may move stories between sprints, but every completed story must satisfy its acceptance criteria and pass CI.
 
 ## 8. Risks and mitigation
 
@@ -83,18 +78,19 @@ but every completed story must satisfy its acceptance criteria and pass CI.
 | Very long courses exceed the model input | The text is truncated; chunking is planned in the backlog |
 | Scanned PDFs have no text | Documented limitation; OCR is in the backlog |
 | Low quality of questions in demo mode | Demo mode is only a fallback; real questions need the API |
+| Course text is sent to an external AI service | Students should avoid uploading personal or confidential material |
 
 ## 9. Success criteria
 
 - A new user can go from upload to a graded exam in under two minutes.
 - The app runs by following the README only.
 - Core logic is covered by automated tests.
-- Students can see measurable improvement between attempts.
+- Students can compare the score of each retake with their first attempt.
 
 ## 10. Plan to the final exam
 
 | Phase | Goal |
 |-------|------|
-| Midterm (now) | Working MVP, demo video, repository, documentation |
+| Midterm | Working MVP, demo video, repository, documentation |
 | After midterm | Improve question quality, add more questions to an existing quiz, exam timer |
 | Before final | Short-answer questions with AI grading, scanned-PDF support, polish and user testing |
