@@ -1,0 +1,323 @@
+openapi: 3.0.3
+info:
+  title: ExamPilot
+  version: "1.0"
+  description: >
+    ExamPilot is server-rendered. Most routes accept form data and return HTML or a redirect;
+    `/api/test-key` returns JSON. Every POST needs the CSRF token, sent as the form field
+    `csrf_token` or the header `X-CSRF-Token`. Pages that need a login redirect to `/login`.
+servers:
+  - url: http://127.0.0.1:5000
+tags:
+  - name: Account
+  - name: Quizzes
+  - name: Attempts
+security:
+  - session: []
+paths:
+  /:
+    get:
+      tags: [Account]
+      summary: Landing page, or redirect to the dashboard when logged in
+      security: []
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+  /register:
+    get:
+      tags: [Account]
+      summary: Registration page
+      security: []
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+    post:
+      tags: [Account]
+      summary: Create an account and log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token, name, email, password]
+              properties:
+                csrf_token: {type: string}
+                name: {type: string}
+                email: {type: string, format: email}
+                password: {type: string, format: password, minLength: 6}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /login:
+    get:
+      tags: [Account]
+      summary: Login page
+      security: []
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+    post:
+      tags: [Account]
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token, email, password]
+              properties:
+                csrf_token: {type: string}
+                email: {type: string, format: email}
+                password: {type: string, format: password}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: Wrong email or password (login page is shown again)
+  /logout:
+    post:
+      tags: [Account]
+      summary: Log out
+      security: []
+      requestBody: {$ref: "#/components/requestBodies/CsrfOnly"}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /settings:
+    get:
+      tags: [Account]
+      summary: Groq settings page. It never contains the saved key
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+    post:
+      tags: [Account]
+      summary: Save, test or remove the Groq key
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token]
+              properties:
+                csrf_token: {type: string}
+                api_key:
+                  type: string
+                  format: password
+                  description: With action `save`, an empty value keeps the saved key
+                action: {type: string, enum: [save, test, remove], default: save}
+      responses:
+        "200":
+          description: Settings page with the test result (action `test`)
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /api/test-key:
+    post:
+      tags: [Account]
+      summary: Test a Groq key and return JSON
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token]
+              properties:
+                csrf_token: {type: string}
+                api_key:
+                  type: string
+                  format: password
+                  description: Empty means test the saved key
+      responses:
+        "200":
+          description: Result of the test (also used when the key is refused)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, message]
+                properties:
+                  ok: {type: boolean}
+                  message: {type: string}
+              example: {ok: false, message: Please enter an API key first.}
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /dashboard:
+    get:
+      tags: [Quizzes]
+      summary: Quizzes and progress of the current user
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+  /quizzes/new:
+    get:
+      tags: [Quizzes]
+      summary: New-quiz page
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+    post:
+      tags: [Quizzes]
+      summary: Generate a quiz from text, a file, or both
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [csrf_token]
+              properties:
+                csrf_token: {type: string}
+                title: {type: string, default: Untitled quiz}
+                text: {type: string, description: At least 80 characters together with the file text}
+                file: {type: string, format: binary, description: "A .txt, .md or .pdf file"}
+                num_questions: {type: integer, minimum: 1, maximum: 20, default: 5}
+                qtype: {type: string, enum: [mcq, true_false, use_case, mixed], default: mcq}
+                difficulty: {type: string, enum: [easy, medium, hard], default: medium}
+                language: {type: string, maxLength: 60}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413":
+          description: The request is larger than 8 MB
+  /quizzes/{quiz_id}:
+    parameters:
+      - {$ref: "#/components/parameters/QuizId"}
+    get:
+      tags: [Quizzes]
+      summary: Quiz page with attempts and per-question statistics
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /quizzes/{quiz_id}/delete:
+    parameters:
+      - {$ref: "#/components/parameters/QuizId"}
+    post:
+      tags: [Quizzes]
+      summary: Delete a quiz with its questions and attempts
+      requestBody: {$ref: "#/components/requestBodies/CsrfOnly"}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /quizzes/{quiz_id}/edit:
+    parameters:
+      - {$ref: "#/components/parameters/QuizId"}
+    get:
+      tags: [Quizzes]
+      summary: Edit page for all questions
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /quizzes/{quiz_id}/questions/{qid}:
+    parameters:
+      - {$ref: "#/components/parameters/QuizId"}
+      - {name: qid, in: path, required: true, schema: {type: integer}}
+    post:
+      tags: [Quizzes]
+      summary: Save or delete a question
+      description: >
+        Invalid fields change nothing and show a message on the edit page. A question that was
+        already answered is archived instead of deleted, so old results stay complete.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token]
+              properties:
+                csrf_token: {type: string}
+                action: {type: string, enum: [save, delete], default: save}
+                text: {type: string}
+                a: {type: string, description: Option A (mcq)}
+                b: {type: string, description: Option B (mcq)}
+                c: {type: string, description: Option C (mcq)}
+                d: {type: string, description: Option D (mcq)}
+                correct: {type: string, enum: [A, B, C, D], description: For true_false only A (True) or B (False)}
+                scenario: {type: string, description: Use case only}
+                model_answer: {type: string, description: Use case only}
+                explanation: {type: string}
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /quizzes/{quiz_id}/take:
+    parameters:
+      - {$ref: "#/components/parameters/QuizId"}
+    get:
+      tags: [Attempts]
+      summary: Exam page
+      parameters:
+        - name: mode
+          in: query
+          description: Use `missed` to get only the questions missed in the latest attempt
+          schema: {type: string, enum: [missed]}
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    post:
+      tags: [Attempts]
+      summary: Submit answers and redirect to the result
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token, qid]
+              properties:
+                csrf_token: {type: string}
+                mode: {type: string, enum: [full, missed]}
+                qid: {type: array, items: {type: integer}, description: Ids of the questions shown}
+              additionalProperties:
+                type: string
+                description: >
+                  `q<id>` holds the chosen letter (A-D); `t<id>` holds a written use-case answer
+      responses:
+        "302": {$ref: "#/components/responses/Redirect"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /attempts/{attempt_id}:
+    parameters:
+      - {name: attempt_id, in: path, required: true, schema: {type: integer}}
+    get:
+      tags: [Attempts]
+      summary: Graded result with explanations
+      responses:
+        "200": {$ref: "#/components/responses/Html"}
+        "302": {$ref: "#/components/responses/Redirect"}
+        "404": {$ref: "#/components/responses/NotFound"}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: session}
+  parameters:
+    QuizId: {name: quiz_id, in: path, required: true, schema: {type: integer}}
+  requestBodies:
+    CsrfOnly:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            required: [csrf_token]
+            properties:
+              csrf_token: {type: string}
+  responses:
+    Html:
+      description: HTML page
+      content:
+        text/html:
+          schema: {type: string}
+    Redirect:
+      description: Redirect to the next page, or to the login page
+    BadRequest:
+      description: Invalid input, or missing or wrong CSRF token
+    NotFound:
+      description: Not found, or owned by another user

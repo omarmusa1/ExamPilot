@@ -36,7 +36,7 @@
     <tr>
       <td>{{ attempts|length - loop.index0 }}</td>
       <td>{{ 'Full exam' if a['mode'] == 'full' else 'Missed only' }}</td>
-      <td>{{ a['score'] }} / {{ a['total'] }} ({{ pct }}%)</td>
+      <td>{{ a['score']|pts }} / {{ a['total'] }} ({{ pct }}%)</td>
       <td><div class="bar"><i style="width:{{ pct }}%"></i></div></td>
       <td class="muted">{{ a['created_at'] }}</td>
       <td><a href="{{ url_for('result', attempt_id=a['id']) }}">Review</a></td>

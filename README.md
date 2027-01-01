@@ -6,7 +6,7 @@ A study tool for students. **You upload your course** (PDF, TXT, MD or pasted te
 exam from it (multiple choice, True/False, use cases or a mix), you take the exam, and you are **graded instantly** with an explanation for every
 question. Then you can **retry only the questions you missed**, retake the full exam and track your progress.
 
-**Team members:** _ Omar Musa, Nadhem Zribi, Hedi Ben Daoud, Youssef Jemaa_
+**Team members:** Omar Musa, Hedi Ben Daoud, Youssef Jemaa
 
 ## Features (MVP)
 

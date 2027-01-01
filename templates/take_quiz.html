@@ -11,6 +11,7 @@
 <form method="post" action="{{ url_for('take_quiz', quiz_id=quiz['id']) }}"
       onsubmit="var b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='Submitting...';">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="mode" value="{{ 'missed' if retry_missed else 'full' }}">
   {% for q in questions %}
   <div class="card">
     <input type="hidden" name="qid" value="{{ q['id'] }}">
