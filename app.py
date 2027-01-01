@@ -13,6 +13,7 @@ load_dotenv()
 
 import ai  # noqa: E402
 import db  # noqa: E402
+import security  # noqa: E402
 
 app = Flask(__name__)
 # Without SECRET_KEY in .env a random key is used (sessions reset on restart) instead of a guessable default.
@@ -22,6 +23,8 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8 MB uploads
 db.init_db()
 
 TYPE_LABELS = {"mcq": "Multiple choice", "true_false": "True / False", "use_case": "Use case"}
+DIFFICULTIES = ("easy", "medium", "hard")
+
 
 @app.template_filter("pts")
 def fmt_points(value):
@@ -47,12 +50,22 @@ def inject_globals():
     }
 
 
+def load_user(conn, user_id):
+    """Return the user as a dict with the API key decrypted, or None."""
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        return None
+    user = dict(row)
+    user["api_key"] = security.decrypt_key(user["api_key"], app.config["SECRET_KEY"])
+    return user
+
+
 @app.before_request
 def load_user_and_check_csrf():
     g.user = None
     if "user_id" in session:
         with db.get_conn() as conn:
-            g.user = conn.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+            g.user = load_user(conn, session["user_id"])
     if request.method == "POST" and not app.config.get("TESTING"):
         token = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
         if not token or token != session.get("csrf_token"):
@@ -106,7 +119,8 @@ def missed_question_ids(conn, quiz_id, user_id):
     rows = conn.execute(
         """SELECT a.question_id FROM answers a
            JOIN questions q ON q.id = a.question_id
-           WHERE a.attempt_id = ? AND a.is_correct = 0 ORDER BY q.position""",
+           WHERE a.attempt_id = ? AND a.is_correct = 0 AND q.is_archived = 0
+           ORDER BY q.position""",
         (last["id"],),
     ).fetchall()
     return [r["question_id"] for r in rows]
@@ -213,37 +227,43 @@ def logout():
 
 # ------------------------------------------------------------ settings & API Test
 
+def save_api_key(api_key):
+    """Encrypt and store the key of the current user. An empty key switches to demo mode."""
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE users SET ai_provider = ?, api_key = ? WHERE id = ?",
+            ("groq" if api_key else "demo",
+             security.encrypt_key(api_key, app.config["SECRET_KEY"]), g.user["id"]),
+        )
+
+
 @app.route("/settings", methods=["GET", "POST"])
 @login_required
 def settings():
+    """The saved key is never sent back to the browser; the page only says whether one exists."""
     if request.method == "POST":
         api_key = request.form.get("api_key", "").strip()
         action = request.form.get("action", "save")
-        provider = "groq"
-
         if action == "test":
-            ok, msg = ai.test_api_key(provider, api_key)
+            ok, msg = ai.test_api_key("groq", api_key or g.user["api_key"])
             flash(msg, "success" if ok else "error")
-            return render_template("settings.html", entered_key=api_key)
-
-        with db.get_conn() as conn:
-            conn.execute(
-                "UPDATE users SET ai_provider = ?, api_key = ? WHERE id = ?",
-                ("groq" if api_key else "demo", api_key, g.user["id"]),
-            )
-            g.user = conn.execute("SELECT * FROM users WHERE id = ?", (g.user["id"],)).fetchone()
-        if api_key:
+            return render_template("settings.html", has_key=bool(g.user["api_key"]))
+        if action == "remove":
+            save_api_key("")
+            flash("API key removed. The app is now in offline demo mode.", "success")
+        elif api_key:
+            save_api_key(api_key)
             flash("Groq API key saved.", "success")
         else:
-            flash("API key removed. The app is now in offline demo mode.", "success")
+            flash("No new key entered. Nothing was changed.", "success")
         return redirect(url_for("dashboard"))
-    return render_template("settings.html", entered_key=g.user["api_key"])
+    return render_template("settings.html", has_key=bool(g.user["api_key"]))
 
 
 @app.route("/api/test-key", methods=["POST"])
 @login_required
 def api_test_key():
-    api_key = request.form.get("api_key", "").strip()
+    api_key = request.form.get("api_key", "").strip() or g.user["api_key"]
     ok, msg = ai.test_api_key("groq", api_key)
     return jsonify({"ok": ok, "message": msg})
 
@@ -256,7 +276,8 @@ def dashboard():
     with db.get_conn() as conn:
         quizzes = conn.execute(
             """SELECT z.*,
-                      (SELECT COUNT(*) FROM questions q WHERE q.quiz_id = z.id) AS n_questions,
+                      (SELECT COUNT(*) FROM questions q
+                         WHERE q.quiz_id = z.id AND q.is_archived = 0) AS n_questions,
                       (SELECT COUNT(*) FROM attempts a WHERE a.quiz_id = z.id) AS n_attempts,
                       (SELECT MAX(100.0 * a.score / a.total) FROM attempts a
                          WHERE a.quiz_id = z.id AND a.total > 0) AS best_pct,
@@ -280,58 +301,70 @@ def dashboard():
 
 # ----------------------------------------------------------- quizzes
 
+def read_quiz_form(form):
+    """Return clean generation options from the new-quiz form."""
+    try:
+        num = int(form.get("num_questions", 5))
+    except ValueError:
+        num = 5
+    qtype = form.get("qtype", "mcq")
+    difficulty = form.get("difficulty", "medium")
+    return {
+        "title": form.get("title", "").strip() or "Untitled quiz",
+        "num": num,
+        "qtype": qtype if qtype in ai.CHOICES else "mcq",
+        "difficulty": difficulty if difficulty in DIFFICULTIES else "medium",
+        "language": form.get("language", "").strip()[:60] or "same as the text",
+    }
+
+
+def save_quiz(title, text, engine, questions):
+    """Store a quiz with its questions and return the new quiz id."""
+    with db.get_conn() as conn:
+        quiz_id = conn.execute(
+            "INSERT INTO quizzes (user_id, title, source_text, generated_by) VALUES (?, ?, ?, ?)",
+            (g.user["id"], title, text, engine),
+        ).lastrowid
+        conn.executemany(
+            """INSERT INTO questions
+               (quiz_id, position, qtype, scenario, text, option_a, option_b, option_c, option_d,
+                correct, model_answer, explanation)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(quiz_id, i, q["qtype"], q["scenario"], q["text"], *q["options"],
+              q["correct"], q["model_answer"], q["explanation"])
+             for i, q in enumerate(questions, start=1)],
+        )
+    return quiz_id
+
+
 @app.route("/quizzes/new", methods=["GET", "POST"])
 @login_required
 def new_quiz():
-    if request.method == "POST":
-        title = request.form.get("title", "").strip() or "Untitled quiz"
-        text = request.form.get("text", "").strip()
-        try:
-            uploaded = extract_text(request.files.get("file"))
-        except Exception as exc:
-            flash(f"Could not read the file: {exc}", "error")
-            return render_template("new_quiz.html"), 400
-        if uploaded:
-            text = (text + "\n\n" + uploaded).strip()
-        try:
-            num = int(request.form.get("num_questions", 5))
-        except ValueError:
-            num = 5
-        qtype = request.form.get("qtype", "mcq")
-        if qtype not in ai.CHOICES:
-            qtype = "mcq"
-        difficulty = request.form.get("difficulty", "medium")
-        language = request.form.get("language", "").strip()[:60] or "same as the text"
-        try:
-            questions, engine, note = ai.generate_questions(
-                text, num, difficulty, language, qtype, user=g.user
-            )
-        except ai.GenerationError as exc:
-            flash(str(exc), "error")
-            return render_template("new_quiz.html"), 400
+    if request.method == "GET":
+        return render_template("new_quiz.html")
+    options = read_quiz_form(request.form)
+    try:
+        uploaded = extract_text(request.files.get("file"))
+    except Exception as exc:
+        flash(f"Could not read the file: {exc}", "error")
+        return render_template("new_quiz.html"), 400
+    text = (request.form.get("text", "").strip() + "\n\n" + uploaded).strip()
+    try:
+        questions, engine, note = ai.generate_questions(
+            text, options["num"], options["difficulty"], options["language"],
+            options["qtype"], user=g.user,
+        )
+    except ai.GenerationError as exc:
+        flash(str(exc), "error")
+        return render_template("new_quiz.html"), 400
 
-        with db.get_conn() as conn:
-            cur = conn.execute(
-                "INSERT INTO quizzes (user_id, title, source_text, generated_by) VALUES (?, ?, ?, ?)",
-                (g.user["id"], title, text, engine),
-            )
-            quiz_id = cur.lastrowid
-            for i, q in enumerate(questions, start=1):
-                conn.execute(
-                    """INSERT INTO questions
-                       (quiz_id, position, qtype, scenario, text, option_a, option_b, option_c, option_d,
-                        correct, model_answer, explanation)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (quiz_id, i, q["qtype"], q["scenario"], q["text"], *q["options"],
-                     q["correct"], q["model_answer"], q["explanation"]),
-                )
-        flash(f"Your quiz is ready: {len(questions)} questions ({engine} engine).", "success")
-        if note:
-            flash(note, "error")
-        if qtype == "use_case" and num > ai.MAX_USE_CASES:
-            flash(f"Use-case quizzes are limited to {ai.MAX_USE_CASES} questions.", "error")
-        return redirect(url_for("quiz_detail", quiz_id=quiz_id))
-    return render_template("new_quiz.html")
+    quiz_id = save_quiz(options["title"], text, engine, questions)
+    flash(f"Your quiz is ready: {len(questions)} questions ({engine} engine).", "success")
+    if note:
+        flash(note, "error")
+    if options["qtype"] == "use_case" and options["num"] > ai.MAX_USE_CASES:
+        flash(f"Use-case quizzes are limited to {ai.MAX_USE_CASES} questions.", "error")
+    return redirect(url_for("quiz_detail", quiz_id=quiz_id))
 
 
 @app.route("/quizzes/<int:quiz_id>")
@@ -340,7 +373,7 @@ def quiz_detail(quiz_id):
     with db.get_conn() as conn:
         quiz = get_own_quiz(conn, quiz_id)
         n_questions = conn.execute(
-            "SELECT COUNT(*) FROM questions WHERE quiz_id = ?", (quiz_id,)
+            "SELECT COUNT(*) FROM questions WHERE quiz_id = ? AND is_archived = 0", (quiz_id,)
         ).fetchone()[0]
         attempts = conn.execute(
             "SELECT * FROM attempts WHERE quiz_id = ? AND user_id = ? ORDER BY id DESC",
@@ -353,7 +386,7 @@ def quiz_detail(quiz_id):
                FROM questions q
                LEFT JOIN answers a ON a.question_id = q.id
                     AND a.attempt_id IN (SELECT id FROM attempts WHERE user_id = ?)
-               WHERE q.quiz_id = ? GROUP BY q.id ORDER BY q.position""",
+               WHERE q.quiz_id = ? AND q.is_archived = 0 GROUP BY q.id ORDER BY q.position""",
             (g.user["id"], quiz_id),
         ).fetchall()
         missed = missed_question_ids(conn, quiz_id, g.user["id"])
@@ -379,116 +412,124 @@ def edit_quiz(quiz_id):
     with db.get_conn() as conn:
         quiz = get_own_quiz(conn, quiz_id)
         questions = conn.execute(
-            "SELECT * FROM questions WHERE quiz_id = ? ORDER BY position", (quiz_id,)
+            "SELECT * FROM questions WHERE quiz_id = ? AND is_archived = 0 ORDER BY position", (quiz_id,)
         ).fetchall()
     return render_template("edit_quiz.html", quiz=quiz, questions=questions)
+
+
+def _use_case_changes(form):
+    changes = {k: form.get(k, "").strip() for k in ("scenario", "text", "model_answer")}
+    if not all(changes.values()):
+        return None, "Scenario, question and reference answer are required."
+    return changes, None
+
+
+def _true_false_changes(form):
+    changes = {"text": form.get("text", "").strip(), "correct": form.get("correct", "A")}
+    if changes["correct"] not in ("A", "B") or not changes["text"]:
+        return None, "The statement is required and the answer must be True or False."
+    return changes, None
+
+
+def _mcq_changes(form):
+    changes = {f"option_{k}": form.get(k, "").strip() for k in ("a", "b", "c", "d")}
+    changes["text"] = form.get("text", "").strip()
+    if form.get("correct", "A") not in ("A", "B", "C", "D") or not all(changes.values()):
+        return None, "Question text and all four options are required."
+    changes["correct"] = form.get("correct", "A")
+    return changes, None
+
+
+EDIT_PARSERS = {"use_case": _use_case_changes, "true_false": _true_false_changes, "mcq": _mcq_changes}
+
+
+def remove_question(conn, qid):
+    """Archive a question that has answers, so old results stay complete; otherwise delete it."""
+    answered = conn.execute("SELECT 1 FROM answers WHERE question_id = ? LIMIT 1", (qid,)).fetchone()
+    if answered:
+        conn.execute("UPDATE questions SET is_archived = 1 WHERE id = ?", (qid,))
+    else:
+        conn.execute("DELETE FROM questions WHERE id = ?", (qid,))
 
 
 @app.route("/quizzes/<int:quiz_id>/questions/<int:qid>", methods=["POST"])
 @login_required
 def update_question(quiz_id, qid):
-    action = request.form.get("action", "save")
-    form = request.form
+    back = redirect(url_for("edit_quiz", quiz_id=quiz_id))
     with db.get_conn() as conn:
         get_own_quiz(conn, quiz_id)
         question = conn.execute(
-            "SELECT qtype FROM questions WHERE id = ? AND quiz_id = ?", (qid, quiz_id)
+            "SELECT qtype FROM questions WHERE id = ? AND quiz_id = ? AND is_archived = 0",
+            (qid, quiz_id),
         ).fetchone()
         if question is None:
             abort(404)
-        if action == "delete":
-            conn.execute("DELETE FROM questions WHERE id = ? AND quiz_id = ?", (qid, quiz_id))
+        if request.form.get("action", "save") == "delete":
+            remove_question(conn, qid)
             flash("Question deleted.", "success")
-        else:
-            qtype = question["qtype"]
-            text = form.get("text", "").strip()
-            explanation = form.get("explanation", "").strip()
-            if qtype == "use_case":
-                scenario = form.get("scenario", "").strip()
-                model_answer = form.get("model_answer", "").strip()
-                if not (text and scenario and model_answer):
-                    flash("Scenario, question and reference answer are required.", "error")
-                else:
-                    conn.execute(
-                        "UPDATE questions SET scenario=?, text=?, model_answer=?, explanation=? "
-                        "WHERE id=? AND quiz_id=?",
-                        (scenario, text, model_answer, explanation, qid, quiz_id),
-                    )
-                    flash("Question saved.", "success")
-            elif qtype == "true_false":
-                correct = form.get("correct", "A")
-                if correct not in ("A", "B") or not text:
-                    flash("The statement is required and the answer must be True or False.", "error")
-                else:
-                    conn.execute(
-                        "UPDATE questions SET text=?, correct=?, explanation=? WHERE id=? AND quiz_id=?",
-                        (text, correct, explanation, qid, quiz_id),
-                    )
-                    flash("Question saved.", "success")
-            else:
-                correct = form.get("correct", "A")
-                options = [form.get(k, "").strip() for k in ("a", "b", "c", "d")]
-                if correct not in ("A", "B", "C", "D") or not text or not all(options):
-                    flash("Question text and all four options are required.", "error")
-                else:
-                    conn.execute(
-                        """UPDATE questions SET text=?, option_a=?, option_b=?, option_c=?, option_d=?,
-                           correct=?, explanation=? WHERE id=? AND quiz_id=?""",
-                        (text, *options, correct, explanation, qid, quiz_id),
-                    )
-                    flash("Question saved.", "success")
-    return redirect(url_for("edit_quiz", quiz_id=quiz_id))
+            return back
+        changes, error = EDIT_PARSERS[question["qtype"]](request.form)
+        if error:
+            flash(error, "error")
+            return back
+        changes["explanation"] = request.form.get("explanation", "").strip()
+        # Column names come from the fixed parsers above, never from the request.
+        columns = ", ".join(f"{name} = ?" for name in changes)
+        conn.execute(f"UPDATE questions SET {columns} WHERE id = ?", (*changes.values(), qid))
+        flash("Question saved.", "success")
+    return back
 
 
 # -------------------------------------------------------- taking a quiz
+
+def save_attempt(conn, quiz_id, mode, graded, total_points):
+    """Store an attempt with its answers and return the attempt id."""
+    attempt_id = conn.execute(
+        "INSERT INTO attempts (quiz_id, user_id, score, total, mode) VALUES (?, ?, ?, ?, ?)",
+        (quiz_id, g.user["id"], round(total_points, 1), len(graded), mode),
+    ).lastrowid
+    conn.executemany(
+        """INSERT INTO answers
+           (attempt_id, question_id, chosen, answer_text, is_correct, points, feedback)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        [(attempt_id, *row) for row in graded],
+    )
+    return attempt_id
+
+
+def submit_quiz(conn, quiz_id, all_questions):
+    """Grade the posted answers, store the attempt and redirect to the result."""
+    posted = {int(x) for x in request.form.getlist("qid") if x.isdigit()}
+    questions = [q for q in all_questions if q["id"] in posted] or all_questions
+    retry = request.form.get("mode") == "missed" or len(questions) < len(all_questions)
+    graded, total_points, note = grade_submission(questions, request.form, g.user)
+    attempt_id = save_attempt(conn, quiz_id, "missed" if retry else "full", graded, total_points)
+    if note:
+        flash(note, "error")
+    return redirect(url_for("result", attempt_id=attempt_id))
+
 
 @app.route("/quizzes/<int:quiz_id>/take", methods=["GET", "POST"])
 @login_required
 def take_quiz(quiz_id):
     with db.get_conn() as conn:
         quiz = get_own_quiz(conn, quiz_id)
-        all_questions = conn.execute(
-            "SELECT * FROM questions WHERE quiz_id = ? ORDER BY position", (quiz_id,)
+        questions = conn.execute(
+            "SELECT * FROM questions WHERE quiz_id = ? AND is_archived = 0 ORDER BY position", (quiz_id,)
         ).fetchall()
-        if not all_questions:
-            flash("This quiz has no questions. Add or regenerate some first.", "error")
+        if not questions:
+            flash("This quiz has no questions. Create a new quiz first.", "error")
             return redirect(url_for("quiz_detail", quiz_id=quiz_id))
-
         if request.method == "POST":
-            posted = {int(x) for x in request.form.getlist("qid") if x.isdigit()}
-            questions = [q for q in all_questions if q["id"] in posted] or list(all_questions)
-            mode = "full" if len(questions) == len(all_questions) else "missed"
-
-            graded, total_points, grade_note = grade_submission(
-                questions, request.form, g.user
-            )
-
-            score = round(total_points, 1)
-            if float(score).is_integer():
-                score = int(score)
-            cur = conn.execute(
-                "INSERT INTO attempts (quiz_id, user_id, score, total, mode) VALUES (?, ?, ?, ?, ?)",
-                (quiz_id, g.user["id"], score, len(questions), mode),
-            )
-            for qid, chosen, answer, ok, points, feedback in graded:
-                conn.execute(
-                    """INSERT INTO answers (attempt_id, question_id, chosen, answer_text, is_correct, points, feedback)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (cur.lastrowid, qid, chosen, answer, ok, points, feedback),
-                )
-            if grade_note:
-                flash(grade_note, "error")
-            return redirect(url_for("result", attempt_id=cur.lastrowid))
-
-        retry_missed = request.args.get("mode") == "missed"
-        questions = list(all_questions)
-        if retry_missed:
+            return submit_quiz(conn, quiz_id, questions)
+        missed = set()
+        if request.args.get("mode") == "missed":
             missed = set(missed_question_ids(conn, quiz_id, g.user["id"]))
-            if missed:
-                questions = [q for q in all_questions if q["id"] in missed]
+    if missed:
+        questions = [q for q in questions if q["id"] in missed]
     has_use_case = any(q["qtype"] == "use_case" for q in questions)
     return render_template("take_quiz.html", quiz=quiz, questions=questions,
-                           retry_missed=retry_missed, has_use_case=has_use_case)
+                           retry_missed=bool(missed), has_use_case=has_use_case)
 
 
 @app.route("/attempts/<int:attempt_id>")
@@ -535,6 +576,11 @@ def not_found(_):
 @app.errorhandler(400)
 def bad_request(e):
     return render_template("error.html", code=400, message=getattr(e, "description", "Bad request.")), 400
+
+
+@app.errorhandler(413)
+def file_too_large(_):
+    return render_template("error.html", code=413, message="The file is larger than 8 MB."), 413
 
 
 if __name__ == "__main__":

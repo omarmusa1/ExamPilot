@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS questions (
     option_d TEXT NOT NULL DEFAULT '',
     correct TEXT NOT NULL DEFAULT 'A' CHECK (correct IN ('A', 'B', 'C', 'D')),
     model_answer TEXT NOT NULL DEFAULT '',
-    explanation TEXT NOT NULL DEFAULT ''
+    explanation TEXT NOT NULL DEFAULT '',
+    is_archived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS attempts (
@@ -60,6 +61,16 @@ CREATE TABLE IF NOT EXISTS answers (
     points REAL NOT NULL DEFAULT 0.0,
     feedback TEXT NOT NULL DEFAULT ''
 );
+"""
+
+# Created after the columns are checked, so databases from older versions get them too.
+INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_quizzes_user ON quizzes(user_id);
+CREATE INDEX IF NOT EXISTS idx_questions_quiz ON questions(quiz_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_quiz ON attempts(quiz_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id);
+CREATE INDEX IF NOT EXISTS idx_answers_attempt ON answers(attempt_id);
+CREATE INDEX IF NOT EXISTS idx_answers_question ON answers(question_id);
 """
 
 
@@ -87,7 +98,7 @@ def _ensure_column(conn, table, col_name, col_def):
 def init_db():
     with get_conn() as conn:
         conn.executescript(SCHEMA)
-        # ترقية تلقائية لقاعدة البيانات القديمة لمنع أي إيرور عند التوليد
+        # Automatic upgrade of databases created by older versions.
         _ensure_column(conn, "users", "ai_provider", "TEXT NOT NULL DEFAULT 'demo'")
         _ensure_column(conn, "users", "api_key", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "questions", "qtype", "TEXT NOT NULL DEFAULT 'mcq'")
@@ -96,3 +107,5 @@ def init_db():
         _ensure_column(conn, "answers", "answer_text", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "answers", "points", "REAL NOT NULL DEFAULT 0.0")
         _ensure_column(conn, "answers", "feedback", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "questions", "is_archived", "INTEGER NOT NULL DEFAULT 0")
+        conn.executescript(INDEXES)

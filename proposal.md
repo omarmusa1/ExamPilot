@@ -25,13 +25,13 @@ Students usually study from long course PDFs and notes, but they have no quick w
 
 ## 3. Proposed solution
 
-A web application where the **student uploads a course file** (PDF, TXT, MD) or pastes text. An AI model generates a multiple-choice exam from that material. The student takes the exam and submits it. The system **grades it instantly**, explains each question, lets the student **retry only the questions they missed**, and shows their progress over time.
+A web application where the **student uploads a course file** (PDF, TXT, MD) or pastes text. An AI model generates an exam from that material: multiple choice, True/False, use cases or a mix. The student takes the exam and submits it. The system **grades it instantly**, explains each question, lets the student **retry only the questions they missed**, and shows their progress over time.
 
 ## 4. Core user stories (MVP)
 
 1. As a student, I can create an account and log in.
 2. As a student, I can upload a course file or paste text and choose the number of questions, difficulty and language.
-3. As a student, I get an AI-generated multiple-choice exam based on my course.
+3. As a student, I get an AI-generated exam based on my course, with the question type I choose.
 4. As a student, I can edit or delete a question when the AI makes a mistake.
 5. As a student, I can take the exam and submit it.
 6. As a student, I see my score, the correct answers and an explanation for each question.
@@ -42,7 +42,7 @@ The full list with priorities is in [`requirements-and-backlog.md`](docs/require
 
 ## 5. Out of scope for the MVP
 
-- Essay and short-answer questions with AI grading
+- Long essay questions
 - OCR for scanned PDFs and images
 - Exam timer and anti-cheating features
 - Sharing quizzes between students
@@ -50,7 +50,7 @@ The full list with priorities is in [`requirements-and-backlog.md`](docs/require
 
 ## 6. How AI is used
 
-**Inside the product:** Groq reads the course text and returns questions as structured JSON (question, four options, correct answer, explanation). The application validates the format of this output before saving it. Grading is done by plain code, not by the AI, so it is instant, deterministic and free. Because format validation cannot guarantee that a question is factually correct, students can review, edit or delete questions.
+**Inside the product:** Groq reads the course text and returns questions as structured JSON (question, options or reference answer, explanation). The application validates the format of this output before saving it. Multiple-choice and True/False answers are graded by plain code, so grading is instant, deterministic and free. Written use-case answers are graded by Groq against a reference answer, or by keyword matching in demo mode. Because format validation cannot guarantee that a question is factually correct, students can review, edit or delete questions.
 
 **During development:** AI assistants helped with design, code, tests and documentation. Every use is recorded in [`ai-usage-log.md`](docs/ai-usage-log.md).
 
@@ -59,7 +59,7 @@ The full list with priorities is in [`requirements-and-backlog.md`](docs/require
 - Python and Flask for the backend
 - SQLite for storage
 - Server-rendered HTML and CSS for the interface
-- Groq API for question generation, with a rule-based demo mode so the app runs without an API key
+- Groq API for question generation and use-case grading, with a rule-based demo mode so the app runs without an API key
 - pytest for automated tests
 - GitHub Actions for linting, tests and coverage checks
 
@@ -93,4 +93,4 @@ ExamPilot uses **Scrum with two-week sprints**. This is appropriate because the 
 |-------|------|
 | Midterm | Working MVP, demo video, repository, documentation |
 | After midterm | Improve question quality, add more questions to an existing quiz, exam timer |
-| Before final | Short-answer questions with AI grading, scanned-PDF support, polish and user testing |
+| Before final | Scanned-PDF support, polish and user testing |
